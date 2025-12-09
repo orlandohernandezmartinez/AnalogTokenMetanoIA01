@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Prueba Token Analogo METANO.IA.01</title>
+<style>
+  :root{--bg:#0b0b0c;--fg:#e7e7e7;--muted:#9aa0a6;--mono:ui-monospace,Menlo,Consolas,"Courier New",monospace}
+  *{box-sizing:border-box}html,body{height:100%}body{margin:0;background:var(--bg);color:var(--fg);font-family:Inter,system-ui,sans-serif}
+  header{padding:14px 18px;border-bottom:1px solid #1d1f24}h1{margin:0;font-size:18px}
+  main{display:grid;grid-template-columns:360px 1fr;gap:16px;padding:16px}
+  .panel{background:#111216;border:1px solid #1a1c22;border-radius:12px;padding:12px}
+  label{font-size:12px;color:var(--muted)}.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  button{background:#1e2129;color:var(--fg);border:1px solid #2a2e37;border-radius:8px;padding:8px 12px;cursor:pointer}
+  button:hover{border-color:#3b4250}small{color:var(--muted)}
+  canvas{width:100%;border-radius:10px;background:#000}
+  #asciiOut{font-family:var(--mono);white-space:pre;line-height:1.05;font-size:10px}
+  .b{font-weight:800}
+  @media print{header,.left,.controls,footer{display:none!important}main{grid-template-columns:1fr;padding:0}#asciiOut{font-size:9px;color:#000}}
+</style>
+</head>
+<body>
+<main>
+  <section class="panel left">
+    <div class="row">
+      <input id="file" type="file" accept="image/*" />
+      <button id="btnLoad">Cargar imagen</button>
+    </div>
+    <canvas id="frame" width="640" height="480" hidden></canvas>
+    <canvas id="edge"  width="640" height="480" hidden></canvas>
+
+    <hr style="border:none;border-top:1px solid #1d1f24;margin:12px 0" />
+
+    <div class="row">
+      <label for="cols">Columnas</label>
+      <input type="range" id="cols" min="80" max="220" value="150" />
+      <small id="colsVal">150</small>
+    </div>
+    <div class="row">
+      <label for="edgeThr">Umbral de borde</label>
+      <input type="range" id="edgeThr" min="10" max="90" value="40" />
+      <small id="thrVal">40</small>
+    </div>
+    <div class="row">
+      <label for="smooth">Suavizado (dilate/erode)</label>
+      <input type="range" id="smooth" min="0" max="3" value="1" />
+      <small id="smoothVal">1</small>
+    </div>
+    <div class="row">
+      <label for="invert">Invertir máscara</label>
+      <input type="checkbox" id="invert" />
+      <small>Útil si el fondo te gana.</small>
+    </div>
+    <small>Tip: luz frontal y fondo más oscuro si quieres la silueta más limpia.</small>
+  </section>
+
+  <section class="panel">
+    <div class="row controls">
+      <button id="btnGenerate">Generar TOKEN</button>
+      <button id="btnPrint">Imprimir</button>
+      <button id="btnDownload">Descargar .txt</button>
+      <small>La silueta se “vacía” con espacios; fuera de la silueta se imprime el razonamiento.</small>
+    </div>
+    <div id="tokenWrap" class="panel" style="margin-top:12px;background:#0f1014">
+      <label>Token — texto continuo con silueta negativa</label>
+      <div id="asciiOut"></div>
+    </div>
+  </section>
+</main>
+
+<footer style="padding:10px 16px;border-top:1px solid #1d1f24">
+  <small>PoC local. Sin cámara. Procesa tu foto y vacía el texto dentro de la silueta.</small>
+</footer>
+
+<script>
+(function(){
+  const file   = document.getElementById('file');
+  const btnLd  = document.getElementById('btnLoad');
+  const btnGen = document.getElementById('btnGenerate');
+  const btnPr  = document.getElementById('btnPrint');
+  const btnDl  = document.getElementById('btnDownload');
+
+  const frame  = document.getElementById('frame');
+  const edgeC  = document.getElementById('edge');
+  const fctx   = frame.getContext('2d',{willReadFrequently:true});
+
+  const asciiOut = document.getElementById('asciiOut');
+  const colsRng = document.getElementById('cols');   const colsVal = document.getElementById('colsVal');
+  const thrRng  = document.getElementById('edgeThr');const thrVal  = document.getElementById('thrVal');
+  const smRng   = document.getElementById('smooth'); const smVal   = document.getElementById('smoothVal');
+  const invert  = document.getElementById('invert');
+
+  colsRng.addEventListener('input', ()=> colsVal.textContent = colsRng.value);
+  thrRng.addEventListener('input',  ()=> thrVal.textContent  = thrRng.value);
+  smRng .addEventListener('input',  ()=> smVal.textContent   = smRng.value);
+
+  let maskForText = null;
+    //Dummie text for testing
+  const REASONING_TEXT =
+  "Iniciando captura. Recibiendo imagen del usuario. Analizando orientacion facial: deteccion de contornos estables, angulo de cabeza dentro de rango neutro, mirada dirigida al centro del marco, inclinacion minima hacia la izquierda. Evaluando microexpresiones: separacion labial moderada indica apertura ligera; tension de cejas baja; activacion ocular media; no se detectan contracciones abruptas asociadas a sorpresa o estres. Calculando simetria facial: lado izquierdo y derecho presentan luminancia equivalente, sugiriendo estabilidad emocional general. Procesando contraste general para estimar nivel de activacion: variacion de intensidad dentro de parametros medios, sin picos de hiperarousal. Ejecutando lectura termica simulada: region de mejillas con temperatura relativa templada, indicando apertura afectiva moderada; region de la nariz sin incremento significativo, asociada a un estado de calma; frente con actividad termica estable, sin correlatos de carga cognitiva excesiva. Evaluando asimetrias termicas: diferencias minimas entre mejillas izquierda y derecha, no se detectan sesgos emocionales laterales marcados. Registrando frase del usuario y procesando prosodia: timbre calido, ritmo estable, presencia de pausas reflexivas; ausencia de tensiones abruptas en la emision vocal. Extrayendo prosodia para clasificacion emocional: valencia estimada en rango medio-positivo; arousal moderado; flujo verbal sin aceleracion ni retardo excesivo; pausas interpretadas como contemplativas, no evasivas. Integrando senal facial + termica + vocal: convergencia en estado emocional caracterizado por calma activa, apertura moderada y enfoque interno presente. Evaluando consistencia entre canales: correspondencia entre estabilidad facial, uniformidad termica y modulacion vocal; sin conflicto emocional aparente. Calculando representacion abstracta del estado: presencia equilibrada, con tendencias a introspeccion creativa; no se detectan indicadores de estres elevado ni resignacion. Preparando sintesis interpretativa para token: el usuario se encuentra en un estado de serenidad funcional, con actividad emocional regulada y espacio cognitivo disponible para procesamiento interno. El sistema interpreta esta combinacion como un momento de apertura silenciosa, donde ideas y emociones coexisten sin friccion. Finalizando razonamiento. Preparando generacion de retrato y composicion final del token a partir de toda la senal integrada.";
+
+  // Carga imagen
+  btnLd.addEventListener('click', ()=>{
+    const f = file.files && file.files[0];
+    if(!f){ alert('Selecciona una imagen.'); return; }
+    const img = new Image();
+    img.onload = ()=>{
+      const maxW = 960;
+      const scale = Math.min(1, maxW / img.width);
+      frame.width  = Math.floor(img.width  * scale);
+      frame.height = Math.floor(img.height * scale);
+      edgeC.width  = frame.width;
+      edgeC.height = frame.height;
+      fctx.drawImage(img, 0, 0, frame.width, frame.height);
+
+      const snap = fctx.getImageData(0,0,frame.width,frame.height);
+      // 1) bordes
+      let edgeMask = sobelMask(snap, parseInt(thrRng.value,10));
+      // 2) flood-fill desde bordes para etiquetar fondo
+      let filled = floodFillBackground(edgeMask);
+      // 3) la silueta es lo NO fondo (regiones encerradas por bordes)
+      let silhouette = invertMask(filled);
+      // 4) suavizado básico
+      const smoothTimes = parseInt(smRng.value,10);
+      for(let i=0;i<smoothTimes;i++){ dilate(silhouette); erode(silhouette); }
+      // 5) invertir si el fondo se confundió
+      if(invert.checked){ silhouette.data = silhouette.data.map(v=>v?0:1); }
+      maskForText = silhouette;
+      alert('Imagen lista. Ahora “Generar TOKEN”.');
+    };
+    img.onerror = ()=> alert('No se pudo leer la imagen.');
+    img.src = URL.createObjectURL(f);
+  });
+
+  // Genera render de texto con vaciado en silueta
+  btnGen.addEventListener('click', ()=>{
+    if(!maskForText){ alert('Carga una imagen primero.'); return; }
+    const cols = parseInt(colsRng.value,10);
+    const html = textWithNegativeMask(maskForText, cols, REASONING_TEXT);
+    asciiOut.innerHTML = html;
+    prepareDownload(stripTags(html));
+  });
+
+  btnPr.addEventListener('click', ()=> window.print());
+
+  function prepareDownload(text){
+    const blob = new Blob([text], { type:'text/plain;charset=utf-8' });
+    const url  = URL.createObjectURL(blob);
+    btnDl.onclick = ()=>{
+      const a = document.createElement('a');
+      a.href = url; a.download = 'token-texto-silueta-negativa.txt';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(()=>URL.revokeObjectURL(url), 1000);
+    };
+  }
+
+  // -------- Sobel + umbral: devuelve máscara de BORDES (1 = borde) --------
+  function sobelMask(imageData, thr=40){
+    const { width:w, height:h, data } = imageData;
+    const gray = new Float32Array(w*h);
+    for(let y=0,i=0;y<h;y++){
+      for(let x=0;x<w;x++,i++){
+        const k=i*4; const r=data[k], g=data[k+1], b=data[k+2];
+        gray[i] = 0.2126*r + 0.7152*g + 0.0722*b;
+      }
+    }
+    const Gx=[-1,0,1,-2,0,2,-1,0,1], Gy=[-1,-2,-1,0,0,0,1,2,1];
+    const mag=new Float32Array(w*h);
+    for(let y=1;y<h-1;y++){
+      for(let x=1;x<w-1;x++){
+        let sx=0, sy=0;
+        for(let j=-1;j<=1;j++){
+          for(let i=-1;i<=1;i++){
+            const idx=(y+j)*w+(x+i);
+            const k=(j+1)*3+(i+1);
+            const p=gray[idx]; sx+=p*Gx[k]; sy+=p*Gy[k];
+          }
+        }
+        mag[y*w+x]=Math.hypot(sx,sy);
+      }
+    }
+    let max=1; for(let i=0;i<mag.length;i++){ if(mag[i]>max) max=mag[i]; }
+    const mask=new Uint8Array(w*h); const T=(thr/100)*max;
+    for(let i=0;i<mag.length;i++){ mask[i]=mag[i]>=T?1:0; }
+    return { data:mask, width:w, height:h };
+  }
+
+  // -------- Flood-fill: marca como 1 todo el FONDO conectado al borde exterior --------
+  function floodFillBackground(edgeMask){
+    const { data:edges, width:w, height:h } = edgeMask;
+    const bg = new Uint8Array(w*h); // 1 = fondo
+    const q = [];
+    const idx = (x,y)=> y*w + x;
+    // sembrar contorno de la imagen
+    for(let x=0;x<w;x++){ if(!edges[idx(x,0)]){ bg[idx(x,0)]=1; q.push([x,0]); } if(!edges[idx(x,h-1)]){ bg[idx(x,h-1)]=1; q.push([x,h-1]); } }
+    for(let y=0;y<h;y++){ if(!edges[idx(0,y)]){ bg[idx(0,y)]=1; q.push([0,y]); } if(!edges[idx(w-1,y)]){ bg[idx(w-1,y)]=1; q.push([w-1,y]); } }
+    // BFS evitando cruzar bordes (edges==1 son muros)
+    while(q.length){
+      const [x,y]=q.shift();
+      const nbs=[[1,0],[-1,0],[0,1],[0,-1]];
+      for(const [dx,dy] of nbs){
+        const nx=x+dx, ny=y+dy;
+        if(nx<0||ny<0||nx>=w||ny>=h) continue;
+        const id=idx(nx,ny);
+        if(bg[id] || edges[id]) continue;
+        bg[id]=1; q.push([nx,ny]);
+      }
+    }
+    return { data:bg, width:w, height:h };
+  }
+
+  // -------- Invierte 0/1 --------
+  function invertMask(maskObj){
+    const out = new Uint8Array(maskObj.data.length);
+    for(let i=0;i<maskObj.data.length;i++) out[i] = maskObj.data[i]?0:1;
+    return { data:out, width:maskObj.width, height:maskObj.height };
+  }
+
+  // -------- Suavizados simples --------
+  function dilate(maskObj){
+    const { data:src, width:w, height:h } = maskObj;
+    const out = src.slice();
+    for(let y=1;y<h-1;y++){
+      for(let x=1;x<w-1;x++){
+        const i=y*w+x;
+        if(src[i]){ out[i]=1; continue; }
+        let any=0;
+        for(let j=-1;j<=1;j++){
+          for(let i2=-1;i2<=1;i2++){
+            any |= src[(y+j)*w + (x+i2)];
+          }
+        }
+        if(any) out[i]=1;
+      }
+    }
+    maskObj.data.set(out);
+  }
+  function erode(maskObj){
+    const { data:src, width:w, height:h } = maskObj;
+    const out = src.slice();
+    for(let y=1;y<h-1;y++){
+      for(let x=1;x<w-1;x++){
+        const i=y*w+x;
+        if(!src[i]){ out[i]=0; continue; }
+        // si algún vecino es cero, come el píxel
+        let keep=1;
+        for(let j=-1;j<=1&&keep;j++){
+          for(let i2=-1;i2<=1;i2++){
+            if(!src[(y+j)*w + (x+i2)]){ keep=0; break; }
+          }
+        }
+        out[i]=keep?1:0;
+      }
+    }
+    maskObj.data.set(out);
+  }
+
+  // -------- Render del bloque de texto con “vacío” en la silueta --------
+  function textWithNegativeMask(maskObj, cols, text){
+    const w=maskObj.width, h=maskObj.height, mask=maskObj.data; // 1 = silueta
+    const aspect=2; const cellW=Math.max(1, Math.floor(w/cols));
+    const rows=Math.max(1, Math.floor(h / (cellW*aspect)));
+    const cellH=Math.max(1, Math.floor(h/rows));
+
+    let html=''; const chars=text.replace(/\s+/g,' ').trim(); const N=chars.length; let idx=0;
+
+    for(let y=0;y<rows;y++){
+      let line='';
+      for(let x=0;x<cols;x++){
+        const cx=Math.min(w-1, Math.floor(x*cellW + cellW/2));
+        const cy=Math.min(h-1, Math.floor(y*cellH + cellH/2));
+        const inside = mask[cy*w + cx] === 1; // 1 = silueta
+        const ch = chars[idx % N]; idx++;
+        // si está dentro de la silueta, ponemos espacio para “vaciar” texto
+        line += inside ? ' ' : escapeHtml(ch);
+      }
+      html += line + (y<rows-1 ? "\n" : "");
+    }
+    return html;
+  }
+
+  function escapeHtml(s){ return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+  function stripTags(html){ return html; } 
+})();
+</script>
+</body>
+</html>
